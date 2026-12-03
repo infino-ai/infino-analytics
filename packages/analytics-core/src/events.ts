@@ -38,6 +38,7 @@ export function stepDetail(input: Record<string, unknown> | undefined): string |
   const detail =
     (pick(input.title) ? `${pick(input.chart_type) ?? "chart"} · ${pick(input.title)}` : undefined) ??
     pick(input.query) ??
+    (Array.isArray(input.queries) ? pick(input.queries.join("; ")) : undefined) ??
     pick(input.sql) ??
     pick(input.table) ??
     (Object.keys(input).length ? JSON.stringify(input) : undefined);

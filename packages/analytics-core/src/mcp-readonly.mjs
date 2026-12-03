@@ -7,8 +7,12 @@
 // filter answers for the server: tools/list only returns READ_TOOLS, and a
 // tools/call for anything else is refused here and never reaches it. A tool
 // added in a later server release is refused until someone lists it.
-// infino_sql stays: Infino Cloud's query_sql endpoint, which it uses, accepts
-// only reads.
+//
+// The server is also started in its own read-only mode (INFINO_MCP_READ_ONLY),
+// which is what keeps infino_sql to reads on every kind of connection, a local
+// path or a bucket included, and held to the database it was pointed at
+// (INFINO_MCP_SCOPE). The list here stays the kit's guard; the server's mode
+// is a second one behind it.
 //
 // A read call then passes the deployment's query policy, when FINO_QUERY_POLICY
 // names one (query-policy.mjs); a refused call never reaches the server.
@@ -35,18 +39,27 @@ export const READ_TOOLS = new Set([
   "infino_semantic_search",
   "infino_exact_match",
   "infino_token_match",
+  // Offered only on an Infino Cloud account with the agent tools on; the
+  // server's descriptions there point the model at them.
+  "infino_find",
+  "infino_read",
+  "infino_describe_columns",
+  "infino_join_keys",
 ]);
+
+/** The environment the server may see, plus the two settings the filter sets
+ * itself. Read-only mode cannot be switched off from the environment; the
+ * scope is a default a deployment may change. */
+export function serverEnv(env) {
+  const kept = Object.fromEntries(Object.entries(env).filter(([key]) => KEEP_ENV.test(key)));
+  return { INFINO_MCP_SCOPE: "database", ...kept, INFINO_MCP_READ_ONLY: "1" };
+}
 
 // Case-insensitive: Windows keeps each key's own case (Path, SystemRoot).
 // Proxy and CA settings stay, because the server's local embedder downloads
 // its model on first use, which a proxy or a TLS-inspecting CA must not break.
 const KEEP_ENV =
   /^(PATH|HOME|USERPROFILE|TMPDIR|TEMP|TMP|SYSTEMROOT|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|INFINO_.+)$/i;
-
-/** The environment the server may see. */
-export function serverEnv(env) {
-  return Object.fromEntries(Object.entries(env).filter(([key]) => KEEP_ENV.test(key)));
-}
 
 /** What to do with one message from the client: forward it, or answer it
  * here with `reply`. */
@@ -100,7 +113,9 @@ function describeReadOnly(tool) {
     .trim();
   return {
     ...tool,
-    description: `${description} ${SQL_READ_ONLY_NOTE}`.trim(),
+    // The server in read-only mode already says so; the note is for one that
+    // does not.
+    description: /read-only/i.test(description) ? description : `${description} ${SQL_READ_ONLY_NOTE}`.trim(),
     annotations: { ...tool.annotations, readOnlyHint: true, destructiveHint: false, idempotentHint: true },
   };
 }

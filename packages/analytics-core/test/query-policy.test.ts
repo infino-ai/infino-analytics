@@ -36,6 +36,24 @@ describe("query policy verdicts", () => {
     );
   });
 
+  // A policy written against args.query must not be passed by a call that
+  // sends its statements as `queries` instead.
+  it("shows a policy each statement of a `queries` call as `query`", async () => {
+    const seen: unknown[] = [];
+    const policy = ({ args }: { args: Record<string, unknown> }) => {
+      seen.push(args);
+      return String(args.query).includes("big_table") ? "no big_table" : undefined;
+    };
+    strictEqual(await checkQuery(policy, "infino_sql", { queries: ["SELECT 1", "SELECT 2"], embed: { q: "x" } }), undefined);
+    deepStrictEqual(seen, [
+      { query: "SELECT 1", embed: { q: "x" } },
+      { query: "SELECT 2", embed: { q: "x" } },
+    ]);
+    strictEqual(await checkQuery(policy, "infino_sql", { queries: ["SELECT 1", "SELECT * FROM big_table"] }), "no big_table");
+    // The server runs `query` when `queries` is empty, so the policy must see it.
+    strictEqual(await checkQuery(policy, "infino_sql", { query: "SELECT * FROM big_table", queries: [] }), "no big_table");
+  });
+
   it("answers a refused MCP call as a tool error the model can read", async () => {
     const policy = await loadQueryPolicy(POLICY);
     const call = { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "infino_keyword_search", arguments: { table: "big_table", query: "x" } } };

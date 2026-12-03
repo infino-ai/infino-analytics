@@ -8,7 +8,9 @@
 //
 //   export default function policy({ tool, args }) {
 //     // tool: an Infino MCP tool name (infino_sql, infino_keyword_search, ...)
-//     //       or "create_chart"; args: that call's arguments
+//     //       or "create_chart"; args: that call's arguments. A call that
+//     //       sends several statements as `queries` arrives once per
+//     //       statement, each as args.query
 //     return "a reason the agent can act on"; // refuse
 //     return undefined;                        // allow
 //   }
@@ -46,12 +48,21 @@ export async function loadQueryPolicy(path = policyPath()) {
   return mod.default;
 }
 
-/** The policy's verdict on one call: a refusal reason, or undefined. */
+/** The policy's verdict on one call: a refusal reason, or undefined. A call
+ * that carries several statements as `queries` is shown to the policy one
+ * statement at a time, each as `query`, so a policy written against `query`
+ * sees every one of them; the first refusal refuses the whole call. */
 export async function checkQuery(policy, tool, args) {
   if (!policy) return undefined;
+  const { queries, ...rest } = args ?? {};
+  // An empty `queries` makes the server run `query`, so it is checked as that.
+  const calls = Array.isArray(queries) && queries.length > 0 ? queries.map((query) => ({ ...rest, query })) : [rest];
   try {
-    const reason = await policy({ tool, args: args ?? {} });
-    return reason ? String(reason) : undefined;
+    for (const call of calls) {
+      const reason = await policy({ tool, args: call });
+      if (reason) return String(reason);
+    }
+    return undefined;
   } catch (err) {
     return `the query policy failed on this call (${err instanceof Error ? err.message : String(err)})`;
   }

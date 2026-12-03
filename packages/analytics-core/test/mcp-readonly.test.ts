@@ -1,6 +1,8 @@
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
@@ -24,6 +26,10 @@ const KNOWN_WRITES = new Set([
   "infino_drop_table",
   "infino_create_database",
 ]);
+
+// Read tools the server offers only on an Infino Cloud account with the agent
+// tools on, so the offline server below never lists them.
+const HOSTED_ONLY_READS = ["infino_find", "infino_read", "infino_describe_columns", "infino_join_keys"];
 
 type Reply = {
   id?: unknown;
@@ -125,8 +131,15 @@ describe("read-only MCP screening", () => {
         no_proxy: "localhost",
         NODE_EXTRA_CA_CERTS: "/ca.pem",
         INFINO_API_KEY: "k",
+        INFINO_MCP_SCOPE: "database",
+        INFINO_MCP_READ_ONLY: "1",
       },
     );
+  });
+
+  it("starts the server read-only whatever the environment says", () => {
+    const env = serverEnv({ INFINO_MCP_READ_ONLY: "0", INFINO_MCP_SCOPE: "table", INFINO_MCP_TABLE: "t" });
+    deepStrictEqual(env, { INFINO_MCP_READ_ONLY: "1", INFINO_MCP_SCOPE: "table", INFINO_MCP_TABLE: "t" });
   });
 });
 
@@ -155,17 +168,42 @@ describe("the installed Infino MCP server", () => {
     const names = (replies.get(1)?.result?.tools ?? []).map((t) => t.name);
     ok(names.length > 0, "the server listed no tools");
     deepStrictEqual(names.filter((n) => !READ_TOOLS.has(n) && !KNOWN_WRITES.has(n)), [], "unclassified tools: add each to READ_TOOLS or KNOWN_WRITES");
-    deepStrictEqual([...READ_TOOLS].filter((n) => !names.includes(n)), [], "READ_TOOLS names a tool the server does not have");
+    deepStrictEqual(
+      [...READ_TOOLS].filter((n) => !names.includes(n)).sort(),
+      [...HOSTED_ONLY_READS].sort(),
+      "READ_TOOLS names a tool the offline server does not list: remove it, or add it to HOSTED_ONLY_READS",
+    );
+    // The hosted-only ones cannot be listed offline, so they are looked up in
+    // the installed server's own tool definitions.
+    const toolsDir = join(dirname(REAL), "tools");
+    const source = readdirSync(toolsDir).map((f) => readFileSync(join(toolsDir, f), "utf8")).join("\n");
+    deepStrictEqual(HOSTED_ONLY_READS.filter((n) => !source.includes(`"${n}"`)), [], "READ_TOOLS names a tool the server does not define");
   });
 
   it("reaches the agent as exactly the read tools, with infino_sql read-only", async () => {
     const replies = await exchange([MCP_READONLY_PROXY, REAL], OFFLINE, [...HANDSHAKE, { jsonrpc: "2.0", id: 1, method: "tools/list" }]);
     const tools = replies.get(1)?.result?.tools ?? [];
-    deepStrictEqual(tools.map((t) => t.name).sort(), [...READ_TOOLS].sort());
+    deepStrictEqual(tools.map((t) => t.name).sort(), [...READ_TOOLS].filter((n) => !HOSTED_ONLY_READS.includes(n)).sort());
     const sql = tools.find((t) => t.name === "infino_sql");
-    ok(sql?.description?.endsWith("Read-only here: only SELECT and WITH queries run, and any write is refused."));
+    match(sql?.description ?? "", /read-only/i);
     ok(!/DDL|DML/.test(sql?.description ?? ""), `the server's write wording survived: ${sql?.description}`);
     strictEqual(sql?.annotations?.destructiveHint, false);
     strictEqual(sql?.annotations?.readOnlyHint, true);
+  });
+
+  // The filter starts the server in its own read-only mode, so a write sent
+  // through infino_sql is refused by the server on a local catalog too.
+  it("refuses a write through infino_sql and runs a read", async () => {
+    const call = (id: number, args: object) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "infino_sql", arguments: args } });
+    const replies = await exchange([MCP_READONLY_PROXY, REAL], OFFLINE, [
+      ...HANDSHAKE,
+      call(1, { query: "CREATE TABLE t (id INT)" }),
+      call(2, { query: "SELECT 1 AS n" }),
+      call(3, { queries: ["SELECT 1 AS n", "SELECT 2 AS n"] }),
+    ]);
+    strictEqual(replies.get(1)?.result?.isError, true);
+    ok(!replies.get(2)?.result?.isError, replies.get(2)?.result?.content?.[0].text);
+    match(replies.get(2)?.result?.content?.[0].text ?? "", /"n":\s*"?1"?/);
+    ok(!replies.get(3)?.result?.isError, replies.get(3)?.result?.content?.[0].text);
   });
 });
