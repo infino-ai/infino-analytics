@@ -16,6 +16,6 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "@infino-ai/mcp-server": "^0.24.0"
+    "@infino-ai/mcp-server": "^0.25.0"
   }
 }
