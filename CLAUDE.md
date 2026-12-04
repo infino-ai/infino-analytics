@@ -8,7 +8,7 @@ swaps and what it must preserve.
 ## Commands
 
 ```sh
-npm install              # Node 22.18+ (tests spawn a bare .ts child)
+npm install              # Node 22.19+ (the Infino MCP server's floor)
 npm run typecheck        # tsc across all packages, tests, and the web app
 npm test                 # node:test over the pure logic; no network
 npm run build            # bundles the web app (Vite)
@@ -142,19 +142,30 @@ Break any of these and consumers break with you.
   under opencode's 51,200-byte output cut, or the chart could not be matched.
   The binary and SDK are pinned to the same exact version; bump them together.
 - **The agent is read-only.** `@infino-ai/mcp-server` exposes its writes
-  (add/update/delete documents, create/drop tables) to any client and leaves
-  the limit to the API key's scope. Every harness therefore starts it through
+  (add/update/delete documents, create/drop tables, hydrate loads) to any
+  client by default. Every harness therefore starts it through
   `analytics-core/src/mcp-readonly.mjs`, which lists only `READ_TOOLS` and
   refuses any other call before it reaches the server, so a tool a later
-  release adds stays unavailable until someone lists it. `infino_sql` stays on
-  the list because Infino Cloud's `query_sql` rejects writes itself. Adding a
-  tool to `READ_TOOLS` is a security decision: it must not change data.
+  release adds stays unavailable until someone lists it. The filter also
+  starts the server with `INFINO_MCP_READ_ONLY=1`, which the environment
+  cannot switch off: that is what holds `infino_sql` to one `SELECT` or `WITH`
+  per statement on a local path or a bucket as well as on Infino Cloud. And it
+  defaults `INFINO_MCP_SCOPE=database`, so on an Infino Cloud account with the
+  agent tools on no tool takes a `database` argument and the agent reads the
+  database `INFINO_URI` names and no other. `READ_TOOLS` includes four tools
+  the server offers only on such an account (`infino_find`, `infino_read`,
+  `infino_describe_columns`, `infino_join_keys`); on any other connection
+  they are not listed. Adding a tool to `READ_TOOLS` is a security decision:
+  it must not change data, spend on a model, or reach outside the database.
+  The pair to this guard is a read-scoped API key, which the service enforces
+  whatever the client sends.
 - **A deployment may add a query policy** (`FINO_QUERY_POLICY`,
   `analytics-core/src/query-policy.mjs`): a module that sees every MCP call in
   the read-only filter and every `create_chart` SQL, and returns a reason to
   refuse. It fails closed: a policy that throws refuses the call, and one that
   is configured but cannot load stops the filter from starting and refuses
-  every chart. Harnesses start the filter with `mcpServerEnv()`, which carries
+  every chart. A call that sends several statements as `queries` reaches the
+  policy once per statement, each as `args.query`. Harnesses start the filter with `mcpServerEnv()`, which carries
   the policy path and the server's `INFINO_MCP_EMBED_*` settings and nothing
   else; a new harness must use it too.
 - **Tool policy** (`agents/claude/src/index.ts`): under `dontAsk`, `allowedTools`

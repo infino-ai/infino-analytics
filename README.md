@@ -31,9 +31,10 @@ you already own:
 
 ## Quickstart
 
-Requires Node 22.18 or newer — the test suite spawns a bare `.ts` child
-process and relies on Node's type stripping, which is on by default from
-22.18.
+Requires Node 22.19 or newer: `@infino-ai/mcp-server`, which every harness
+starts for the agent's data tools, does not run on anything older. (The test
+suite also spawns a bare `.ts` child process and relies on Node's type
+stripping, which is on by default from 22.18.)
 
 ```sh
 npm install
@@ -112,9 +113,9 @@ The intended path, in the order most forks take it:
 5. **Then delete the harness you did not pick.** A fork answers with one
    LLM, so carrying the others means carrying provider SDKs you never call. Set
    `FINO_HARNESS`, then remove the other `packages/agents/*` packages, their
-   `apps/server` dependencies, and their entries in `HARNESSES`. Dropping
-   `agents/openai` also drops the `openai` package that sets this repo's
-   Node 22.18 floor.
+   `apps/server` dependencies, and their entries in `HARNESSES`. The
+   Node 22.19 floor stays whichever you keep: it comes from
+   `@infino-ai/mcp-server`, which all three start.
 6. **Put your gateway in front.** The reference server ships without
    auth on purpose.
 
